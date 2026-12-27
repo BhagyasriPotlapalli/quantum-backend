@@ -27,9 +27,12 @@ async function start(): Promise<void> {
   process.once("SIGINT", () => void shutdown("SIGINT"));
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
 
-  await app.listen({ host: env.APP_HOST, port: env.APP_PORT });
+  const port = Number(process.env.PORT) || env.APP_PORT;
+  const host = env.APP_HOST;
+
+  await app.listen({ host, port });
   app.log.info(
-    `Server running on http://${env.APP_HOST}:${env.APP_PORT} (WS: /ws/market, EventBus: ${env.EVENT_BUS})`,
+    `Server running on http://${host}:${port} (WS: /ws/market, EventBus: ${env.EVENT_BUS})`,
   );
 }
 

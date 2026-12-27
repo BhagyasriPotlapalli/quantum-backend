@@ -33,6 +33,11 @@ export const pool = new pg.Pool({
   keepAliveInitialDelayMillis: 10_000,
 });
 
+// Prevent process crashes when Neon serverless (or AWS RDS failover) closes an idle pooled socket
+pool.on("error", (err) => {
+  console.warn("[db] Idle PostgreSQL client error:", err.message);
+});
+
 export const db: Database = drizzle(pool, { schema });
 
 export async function pingDatabase(timeoutMs = env.DB_CONNECT_TIMEOUT_MS): Promise<boolean> {
