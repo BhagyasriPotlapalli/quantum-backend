@@ -20,6 +20,11 @@ export function registerErrorHandlers(app: FastifyInstance): void {
       reply.code(409).send(fail("UNIQUE_VIOLATION", "A conflicting record already exists"));
       return;
     }
+    const fastifyErr = error as { statusCode?: number; code?: string; message?: string };
+    if (typeof fastifyErr?.statusCode === "number" && fastifyErr.statusCode >= 400 && fastifyErr.statusCode < 500) {
+      reply.code(fastifyErr.statusCode).send(fail(fastifyErr.code ?? "BAD_REQUEST", fastifyErr.message ?? "Bad request"));
+      return;
+    }
     request.log.error({ err: error }, "Unhandled server error");
     reply.code(500).send(fail("INTERNAL_SERVER_ERROR", "An unexpected error occurred"));
   });

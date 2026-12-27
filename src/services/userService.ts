@@ -1,17 +1,38 @@
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { db } from "../config/db.js";
 import { users } from "../models/userModel.js";
 import { NotFoundError } from "../utils/appError.js";
+
+export async function listAllUsers() {
+  const rows = await db
+    .select({
+      id: users.id,
+      username: users.username,
+      email: users.email,
+      mobileNumber: users.mobileNumber,
+      lastLoginAt: users.lastLoginAt,
+      createdAt: users.createdAt,
+    })
+    .from(users)
+    .orderBy(asc(users.id));
+
+  return rows.map((user) => ({
+    id: user.id.toString(),
+    username: user.username,
+    email: user.email,
+    mobile_number: user.mobileNumber,
+    last_login_at: user.lastLoginAt?.toISOString() ?? null,
+    created_at: user.createdAt.toISOString(),
+  }));
+}
 
 export async function getUserProfile(userId: bigint) {
   const [user] = await db
     .select({
       id: users.id,
-      fullName: users.fullName,
+      username: users.username,
       email: users.email,
       mobileNumber: users.mobileNumber,
-      role: users.role,
-      isActive: users.isActive,
       lastLoginAt: users.lastLoginAt,
       createdAt: users.createdAt,
     })
@@ -22,11 +43,9 @@ export async function getUserProfile(userId: bigint) {
   if (!user) throw new NotFoundError("User not found");
   return {
     id: user.id.toString(),
-    full_name: user.fullName,
+    username: user.username,
     email: user.email,
     mobile_number: user.mobileNumber,
-    role: user.role,
-    is_active: user.isActive,
     last_login_at: user.lastLoginAt?.toISOString() ?? null,
     created_at: user.createdAt.toISOString(),
   };
@@ -34,30 +53,28 @@ export async function getUserProfile(userId: bigint) {
 
 export async function updateUserProfile(
   userId: bigint,
-  input: { full_name?: string; mobile_number?: string },
+  input: { username?: string; mobile_number?: string },
 ) {
   const [updated] = await db
     .update(users)
     .set({
-      ...(input.full_name ? { fullName: input.full_name } : {}),
+      ...(input.username ? { username: input.username } : {}),
       ...(input.mobile_number ? { mobileNumber: input.mobile_number } : {}),
       updatedAt: new Date(),
     })
     .where(eq(users.id, userId))
     .returning({
       id: users.id,
-      fullName: users.fullName,
+      username: users.username,
       email: users.email,
       mobileNumber: users.mobileNumber,
-      role: users.role,
     });
 
   if (!updated) throw new NotFoundError("User not found");
   return {
     id: updated.id.toString(),
-    full_name: updated.fullName,
+    username: updated.username,
     email: updated.email,
     mobile_number: updated.mobileNumber,
-    role: updated.role,
   };
 }

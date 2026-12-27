@@ -8,16 +8,23 @@ import { ok } from "../utils/response.js";
 export { protect };
 
 const registerSchema = z.object({
-  full_name: z.string().trim().min(2).max(150),
+  username: z.string().trim().min(2).max(150),
   email: z.string().trim().toLowerCase().email().max(255),
   mobile_number: z.string().trim().min(8).max(20),
   password: z.string().min(env.PASSWORD_MIN_LENGTH).max(128),
 });
 
-const loginSchema = z.object({
-  email: z.string().trim().toLowerCase().email().max(255),
-  password: z.string().min(1).max(128),
-});
+const loginSchema = z
+  .object({
+    username: z.string().trim().min(1).max(255).optional(),
+    email: z.string().trim().min(1).max(255).optional(),
+    identifier: z.string().trim().min(1).max(255).optional(),
+    password: z.string().min(1).max(128),
+  })
+  .refine((data) => Boolean(data.username || data.email || data.identifier), {
+    message: "Username or email is required",
+    path: ["username"],
+  });
 
 export const register = async (request: FastifyRequest, reply: FastifyReply) => {
   const body = registerSchema.parse(request.body);
@@ -28,22 +35,12 @@ export const register = async (request: FastifyRequest, reply: FastifyReply) => 
 
 export const login = async (request: FastifyRequest) => {
   const body = loginSchema.parse(request.body);
-  const data = await loginUser(body);
+  const identifier = (body.username ?? body.email ?? body.identifier)!;
+  const data = await loginUser({ identifier, password: body.password });
   return ok("Login successful", data);
 };
 
 export const logout = async (request: FastifyRequest) => {
   const data = await logoutSession(request.auth!.sessionId);
   return ok("Logged out successfully", data);
-};
-
-export const me = async (request: FastifyRequest) => {
-  const auth = request.auth!;
-  return ok("Authenticated user", {
-    id: auth.userId,
-    full_name: auth.fullName,
-    email: auth.email,
-    role: auth.role,
-    session_id: auth.sessionId,
-  });
 };

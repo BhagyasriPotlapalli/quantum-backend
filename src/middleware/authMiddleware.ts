@@ -10,7 +10,7 @@ import { type SessionTokenPayload, verifySessionToken } from "../utils/jwt.js";
 
 export interface AuthenticatedContext extends SessionTokenPayload {
   email: string;
-  fullName: string;
+  username: string;
 }
 
 declare module "fastify" {
@@ -26,7 +26,10 @@ export async function validateActiveSession(token: string): Promise<Authenticate
     try {
       const cached = await redisClient.get(RedisKeys.session(payload.sessionId));
       if (cached) {
-        return JSON.parse(cached) as AuthenticatedContext;
+        const parsed = JSON.parse(cached) as AuthenticatedContext;
+        if (parsed.username) {
+          return parsed;
+        }
       }
     } catch {
       // Fall through to authoritative PostgreSQL lookup
@@ -40,7 +43,7 @@ export async function validateActiveSession(token: string): Promise<Authenticate
       userId: users.id,
       role: users.role,
       email: users.email,
-      fullName: users.fullName,
+      username: users.username,
       isActive: users.isActive,
       expiresAt: userSessions.expiresAt,
     })
@@ -66,7 +69,7 @@ export async function validateActiveSession(token: string): Promise<Authenticate
     sessionId: row.sessionId,
     role: row.role,
     email: row.email,
-    fullName: row.fullName,
+    username: row.username,
   };
 
   if (redisClient.status === "ready") {

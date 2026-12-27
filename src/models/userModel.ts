@@ -12,7 +12,7 @@ export const users = pgTable(
   "users",
   {
     id: bigint("id", { mode: "bigint" }).primaryKey().generatedAlwaysAsIdentity(),
-    fullName: varchar("full_name", { length: 150 }).notNull(),
+    username: varchar("username", { length: 150 }).notNull(),
     email: varchar("email", { length: 255 }).notNull(),
     mobileNumber: varchar("mobile_number", { length: 20 }).notNull(),
     passwordHash: varchar("password_hash", { length: 255 }).notNull(),
@@ -23,6 +23,7 @@ export const users = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    uniqueIndex("uq_users_username").on(table.username),
     uniqueIndex("uq_users_email").on(table.email),
     uniqueIndex("uq_users_mobile_number").on(table.mobileNumber),
   ],

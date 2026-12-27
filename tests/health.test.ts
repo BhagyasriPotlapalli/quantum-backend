@@ -44,7 +44,8 @@ describe("Fastify app health, readiness & route mounts", () => {
     });
 
     // Confirm easy-transfer-style prefixed routes are mounted and protected
-    expect((await app.inject({ method: "GET", url: "/api/auth/me" })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/api/users" })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/api/users/profile" })).statusCode).toBe(401);
     expect((await app.inject({ method: "GET", url: "/api/wallet" })).statusCode).toBe(401);
     expect(
       (await app.inject({ method: "GET", url: "/api/orders/split/calculate" })).statusCode,

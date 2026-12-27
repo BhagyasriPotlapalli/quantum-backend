@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, or } from "drizzle-orm";
 import { db, env } from "../config/db.js";
 import { RedisKeys } from "../config/keys.js";
 import { redisClient } from "../config/redis.js";
@@ -12,27 +12,30 @@ import { signSessionToken } from "../utils/jwt.js";
 import { nextDailySessionExpiry } from "../utils/time.js";
 
 export async function registerUser(input: {
-  full_name: string;
+  username: string;
   email: string;
   mobile_number: string;
   password: string;
 }) {
   const passwordHash = await hashPassword(input.password);
   const existing = await db
-    .select({ id: users.id })
+    .select({ id: users.id, email: users.email, username: users.username })
     .from(users)
-    .where(eq(users.email, input.email))
+    .where(or(eq(users.email, input.email), eq(users.username, input.username)))
     .limit(1);
 
   if (existing.length > 0) {
-    throw new ConflictError("An account with this email already exists", "EMAIL_EXISTS");
+    if (existing[0]!.email === input.email) {
+      throw new ConflictError("An account with this email already exists", "EMAIL_EXISTS");
+    }
+    throw new ConflictError("An account with this username already exists", "USERNAME_EXISTS");
   }
 
   const created = await db.transaction(async (tx) => {
     const [user] = await tx
       .insert(users)
       .values({
-        fullName: input.full_name,
+        username: input.username,
         email: input.email,
         mobileNumber: input.mobile_number,
         passwordHash,
@@ -40,11 +43,9 @@ export async function registerUser(input: {
       })
       .returning({
         id: users.id,
-        fullName: users.fullName,
+        username: users.username,
         email: users.email,
         mobileNumber: users.mobileNumber,
-        role: users.role,
-        isActive: users.isActive,
         createdAt: users.createdAt,
       });
 
@@ -61,17 +62,17 @@ export async function registerUser(input: {
 
   return {
     id: created.id.toString(),
-    full_name: created.fullName,
+    username: created.username,
     email: created.email,
     mobile_number: created.mobileNumber,
-    role: created.role,
-    is_active: created.isActive,
     created_at: created.createdAt.toISOString(),
   };
 }
 
-export async function loginUser(input: { email: string; password: string }) {
-  const limitKey = RedisKeys.loginAttempts(input.email);
+export async function loginUser(input: { identifier: string; password: string }) {
+  const trimmedIdentifier = input.identifier.trim();
+  const normalizedIdentifier = trimmedIdentifier.toLowerCase();
+  const limitKey = RedisKeys.loginAttempts(normalizedIdentifier);
 
   if (redisClient.status === "ready") {
     const attempts = Number((await redisClient.get(limitKey)) ?? "0");
@@ -83,7 +84,11 @@ export async function loginUser(input: { email: string; password: string }) {
     }
   }
 
-  const [user] = await db.select().from(users).where(eq(users.email, input.email)).limit(1);
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(or(eq(users.email, normalizedIdentifier), eq(users.username, trimmedIdentifier)))
+    .limit(1);
   const valid = user ? await verifyPassword(input.password, user.passwordHash) : false;
 
   if (!user || !valid || !user.isActive) {
@@ -93,7 +98,7 @@ export async function loginUser(input: { email: string; password: string }) {
         await redisClient.expire(limitKey, env.LOGIN_RATE_LIMIT_MINUTES * 60);
       }
     }
-    throw new UnauthorizedError("Invalid email or password", "INVALID_CREDENTIALS");
+    throw new UnauthorizedError("Invalid username/email or password", "INVALID_CREDENTIALS");
   }
 
   if (redisClient.status === "ready") {
@@ -136,7 +141,7 @@ export async function loginUser(input: { email: string; password: string }) {
           sessionId,
           role: user.role,
           email: user.email,
-          fullName: user.fullName,
+          username: user.username,
         }),
         "EX",
         ttlSeconds,
@@ -146,13 +151,10 @@ export async function loginUser(input: { email: string; password: string }) {
 
   return {
     access_token: accessToken,
-    token_type: "bearer",
-    expires_at: expiresAt.toISOString(),
     user: {
       id: user.id.toString(),
-      full_name: user.fullName,
+      username: user.username,
       email: user.email,
-      role: user.role,
     },
   };
 }

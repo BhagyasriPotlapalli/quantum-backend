@@ -95,8 +95,8 @@ npm test
 | `POST` | `/api/auth/register` | Register user & initialize paper wallet |
 | `POST` | `/api/auth/login` | Login with Redis rate-limit + cached session |
 | `POST` | `/api/auth/logout` | Revoke session & evict cache |
-| `GET` | `/api/auth/me` | Current session info |
-| `GET/PATCH` | `/api/users/me` | Profile load/update |
+| `GET` | `/api/users` | Get all users |
+| `GET/PATCH` | `/api/users/profile` | Profile load/update |
 | `GET` | `/api/brokers/providers` | Registered multi-broker metadata (`kotak`, `dhan`, `zerodha`, `ashlar`) |
 | `GET/POST` | `/api/brokers/accounts` | List / save encrypted multi-broker accounts (AES-256-GCM) |
 | `POST` | `/api/brokers/accounts/:accountId/default` | Atomically switch default broker |

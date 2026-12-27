@@ -1,6 +1,6 @@
 export const RedisKeys = {
   session: (sessionId: string) => `qp:session:${sessionId}`,
-  loginAttempts: (email: string) => `qp:ratelimit:login:${email.toLowerCase()}`,
+  loginAttempts: (identifier: string) => `qp:ratelimit:login:${identifier.toLowerCase()}`,
   brokerLoginAttempts: (userId: string, broker: string) =>
     `qp:ratelimit:broker:${userId}:${broker.toLowerCase()}`,
   instrumentExpiries: (brokerCode: string, symbol: string) =>

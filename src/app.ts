@@ -36,6 +36,24 @@ export async function createApp() {
     options: { maxPayload: env.WS_MAX_MESSAGE_BYTES },
   });
 
+  // Allow empty bodies when clients send Content-Type: application/json (e.g. POST /api/auth/logout)
+  app.removeContentTypeParser("application/json");
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => {
+    const raw = typeof body === "string" ? body.trim() : "";
+    if (!raw) {
+      done(null, undefined);
+      return;
+    }
+    try {
+      done(null, JSON.parse(raw));
+    } catch (err) {
+      const parseErr = err as Error & { statusCode?: number; code?: string };
+      parseErr.statusCode = 400;
+      parseErr.code = "INVALID_JSON";
+      done(parseErr, undefined);
+    }
+  });
+
   registerErrorHandlers(app);
   marketGateway.start();
 
