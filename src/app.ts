@@ -39,6 +39,13 @@ export async function createApp() {
   registerErrorHandlers(app);
   marketGateway.start();
 
+  // Root check (prevents 404 on Render default HEAD / probes)
+  app.get("/", async () => ({
+    success: true,
+    message: "Quantam Puls API is running",
+    health: `${env.API_PREFIX}/health`,
+  }));
+
   // First-half URL prefixes (remaining paths live in src/routes/*Routes.ts)
   const api = env.API_PREFIX;
   await app.register(healthRouter, { prefix: api });

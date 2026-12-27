@@ -28,7 +28,11 @@ async function start(): Promise<void> {
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
 
   const port = Number(process.env.PORT) || env.APP_PORT;
-  const host = env.APP_HOST;
+  // Render (and other PaaS hosts) require binding to 0.0.0.0, never 127.0.0.1
+  const host =
+    (process.env.RENDER || process.env.PORT) && env.APP_HOST === "127.0.0.1"
+      ? "0.0.0.0"
+      : env.APP_HOST;
 
   await app.listen({ host, port });
   app.log.info(
