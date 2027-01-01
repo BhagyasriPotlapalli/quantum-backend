@@ -18,6 +18,7 @@ import orderRouter from "./routes/orderRoutes.js";
 import riskRouter from "./routes/riskRoutes.js";
 import socketRouter from "./routes/socketRoutes.js";
 import userRouter from "./routes/userRoutes.js";
+import usersBrokerRouter from "./routes/usersBrokerRoutes.js";
 import walletRouter from "./routes/walletRoutes.js";
 
 export async function createApp() {
@@ -69,6 +70,7 @@ export async function createApp() {
   await app.register(healthRouter, { prefix: api });
   await app.register(authRouter, { prefix: `${api}/auth` });
   await app.register(userRouter, { prefix: `${api}/users` });
+  await app.register(usersBrokerRouter, { prefix: `${api}/usersbrokers` });
   await app.register(brokerRouter, { prefix: `${api}/brokers` });
   await app.register(instrumentRouter, { prefix: `${api}/instruments` });
   await app.register(riskRouter, { prefix: `${api}/risk` });

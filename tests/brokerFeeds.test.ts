@@ -4,14 +4,20 @@ import { WebSocketServer } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AshlarAdapter } from "../src/integrations/brokers/adapters/ashlar.js";
 import { DhanAdapter } from "../src/integrations/brokers/adapters/dhan.js";
+import { KotakAdapter } from "../src/integrations/brokers/adapters/kotak.js";
 import { ZerodhaAdapter } from "../src/integrations/brokers/adapters/zerodha.js";
 import {
   AshlarMarketFeed,
+  parseAshlarXtsEvent,
 } from "../src/integrations/brokers/feeds/ashlarFeed.js";
 import {
   DhanMarketFeed,
   parseDhanPacketBuffer,
 } from "../src/integrations/brokers/feeds/dhanFeed.js";
+import {
+  KotakMarketFeed,
+  parseKotakMessage,
+} from "../src/integrations/brokers/feeds/kotakFeed.js";
 import {
   parseZerodhaPacketBuffer,
   ZerodhaMarketFeed,
@@ -313,7 +319,7 @@ describe("Broker WebSocket feeds", () => {
     await new Promise<void>((resolve) => wss.close(() => resolve()));
   });
 
-  it("requires ASHLAR_WS_URL and streams JSON ticks when configured", async () => {
+  it("requires ASHLAR_WS_URL and supports both XTS Socket.IO and raw JSON modes", async () => {
     const adapter = new AshlarAdapter();
     const unconfigured = adapter.createMarketFeed(
       { ...SAMPLE_SESSION, broker: "ashlar" },
@@ -321,10 +327,11 @@ describe("Broker WebSocket feeds", () => {
     );
     await expect(unconfigured.connect()).rejects.toThrow("ASHLAR_WS_URL is not configured");
 
-    const { wss, url } = await startWsServer();
+    // 1. Test raw JSON WS mode
+    const rawServer = await startWsServer();
     let authHeader = "";
 
-    wss.on("connection", (ws, req) => {
+    rawServer.wss.on("connection", (ws, req) => {
       authHeader = req.headers.authorization ?? "";
       ws.on("message", (msg) => {
         const parsed = JSON.parse(msg.toString());
@@ -343,10 +350,10 @@ describe("Broker WebSocket feeds", () => {
       });
     });
 
-    const tick = await waitFor<Omit<OptionTick, "sequence">>((resolve) => {
+    const rawTick = await waitFor<Omit<OptionTick, "sequence">>((resolve) => {
       const feed = new AshlarMarketFeed(
         { ...SAMPLE_SESSION, broker: "ashlar", accessToken: "ash-tok" },
-        { wsUrl: url, reconnect: false, onTick: (t) => resolve(t) },
+        { protocol: "raw", wsUrl: rawServer.url, reconnect: false, onTick: (t) => resolve(t) },
       );
       void (async () => {
         await feed.connect();
@@ -356,7 +363,7 @@ describe("Broker WebSocket feeds", () => {
     });
 
     expect(authHeader).toBe("Bearer ash-tok");
-    expect(tick).toMatchObject({
+    expect(rawTick).toMatchObject({
       marketId: SAMPLE_TARGET.marketId,
       ltp: 175.25,
       oi: 45000,
@@ -365,6 +372,249 @@ describe("Broker WebSocket feeds", () => {
       ask: 175.5,
       broker: "ashlar",
     });
+    await new Promise<void>((resolve) => rawServer.wss.close(() => resolve()));
+
+    // 2. Test XTS dual login + Socket.IO-over-WS + REST subscribe
+    const targets = new Map<string, OptionTarget>([["123456", SAMPLE_TARGET]]);
+    expect(
+      parseAshlarXtsEvent(
+        "1510-json-full",
+        JSON.stringify({ ExchangeInstrumentID: 123456, OpenInterest: 64000 }),
+        targets,
+        "2027-01-01T10:00:00.000Z",
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        marketId: SAMPLE_TARGET.marketId,
+        oi: 64000,
+        broker: "ashlar",
+      }),
+    ]);
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ type: "success", result: { token: "md-tok", userID: "RO4444" } }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ type: "success", result: { token: "int-tok", userID: "RO4444" } }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValue(
+        new Response(JSON.stringify({ type: "success" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+
+    const xtsGrant = await adapter.connect(
+      {
+        client_id: "RO4444",
+        market_api_key: "mk",
+        market_api_secret: "ms",
+        interactive_api_key: "ik",
+        interactive_api_secret: "is",
+      },
+      {
+        market_data_base_url: "https://xts.example/apimarketdata",
+        interactive_base_url: "https://xts.example/interactive",
+      },
+    );
+    expect(xtsGrant.brokerClientId).toBe("RO4444");
+    expect(xtsGrant.accessToken).toBe("md-tok");
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toBe("https://xts.example/apimarketdata/auth/login");
+    expect(String(fetchSpy.mock.calls[1]?.[0])).toBe("https://xts.example/interactive/user/session");
+
+    const xtsServer = await startWsServer();
+    let xtsUrl = "";
+    const clientFrames: string[] = [];
+
+    xtsServer.wss.on("connection", (ws, req) => {
+      xtsUrl = req.url ?? "";
+      ws.send('0{"sid":"abc","pingInterval":25000,"pingTimeout":20000}');
+      ws.send("2");
+      ws.on("message", (msg) => {
+        const text = msg.toString();
+        clientFrames.push(text);
+        if (text === "40") {
+          const eventPayload = JSON.stringify({
+            ExchangeInstrumentID: 123456,
+            Touchline: {
+              LastTradedPrice: 212.5,
+              TotalTradedQuantity: 8500,
+              BidInfo: { Price: 212.2 },
+              AskInfo: { Price: 212.8 },
+            },
+          });
+          ws.send(`42${JSON.stringify(["1501-json-full", eventPayload])}`);
+        }
+      });
+    });
+
+    const xtsTick = await waitFor<Omit<OptionTick, "sequence">>((resolve) => {
+      const feed = adapter.createMarketFeed(
+        {
+          ...SAMPLE_SESSION,
+          broker: "ashlar",
+          brokerAccountId: "ash-acct-1",
+          brokerClientId: "RO4444",
+          accessToken: "md-tok",
+        },
+        { wsUrl: xtsServer.url, reconnect: false, onTick: (t) => resolve(t) },
+      );
+      void (async () => {
+        await feed.connect();
+        await feed.subscribeOptions([SAMPLE_TARGET]);
+        setTimeout(
+          () =>
+            void adapter.disconnect({
+              ...SAMPLE_SESSION,
+              broker: "ashlar",
+              brokerAccountId: "ash-acct-1",
+              brokerClientId: "RO4444",
+              accessToken: "md-tok",
+            }),
+          80,
+        );
+      })();
+    });
+
+    expect(xtsUrl).toContain("token=md-tok");
+    expect(xtsUrl).toContain("userID=RO4444");
+    expect(xtsUrl).toContain("EIO=4");
+    expect(clientFrames).toContain("40");
+    expect(clientFrames).toContain("3");
+    expect(String(fetchSpy.mock.calls[2]?.[0])).toBe(
+      "https://xts.example/apimarketdata/instruments/subscription",
+    );
+    expect(xtsTick).toMatchObject({
+      marketId: SAMPLE_TARGET.marketId,
+      ltp: 212.5,
+      volume: 8500,
+      bid: 212.2,
+      ask: 212.8,
+      broker: "ashlar",
+    });
+
+    await new Promise<void>((resolve) => xtsServer.wss.close(() => resolve()));
+  });
+
+  it("completes Kotak Neo v2 TOTP+MPIN login and streams HSM ticks over WebSocket", async () => {
+    const targets = new Map<string, OptionTarget>([["123456", SAMPLE_TARGET]]);
+    expect(
+      parseKotakMessage(
+        JSON.stringify([{ tk: "123456", ltp: "180.5", v: 900, oi: 12000, bp: 180.0, sp: 181.0 }]),
+        targets,
+        "2027-01-01T10:00:00.000Z",
+      ),
+    ).toEqual([
+      {
+        marketId: SAMPLE_TARGET.marketId,
+        symbol: "NIFTY",
+        expiry: "2026-12-31",
+        strike: "24000",
+        optionType: "CE",
+        ltp: 180.5,
+        volume: 900,
+        oi: 12000,
+        bid: 180,
+        ask: 181,
+        broker: "kotak",
+        receivedAt: "2027-01-01T10:00:00.000Z",
+      },
+    ]);
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ data: { token: "view-tok", sid: "view-sid", status: "success" } }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: {
+              token: "trade-tok",
+              sid: "trade-sid",
+              baseUrl: "https://gw-napi.kotaksecurities.com",
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+    const adapter = new KotakAdapter();
+    const grant = await adapter.connect(
+      {
+        consumer_key: "ck-123",
+        mobile_number: "9876543210",
+        ucc: "19MXF",
+        mpin: "123456",
+      },
+      { totp: "654321" },
+    );
+
+    expect(grant.brokerClientId).toBe("19MXF");
+    expect(grant.accessToken).toBe("trade-tok");
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain("/login/1.0/tradeApiLogin");
+    expect(String(fetchSpy.mock.calls[1]?.[0])).toContain("/login/1.0/tradeApiValidate");
+    expect(fetchSpy.mock.calls[0]?.[1]?.body).toContain("+919876543210");
+
+    const { wss, url } = await startWsServer();
+    const messages: unknown[] = [];
+
+    wss.on("connection", (ws) => {
+      ws.on("message", (msg) => {
+        const parsed = JSON.parse(msg.toString());
+        messages.push(parsed);
+        if (parsed.type === "mws") {
+          ws.send(JSON.stringify({ tk: "123456", ltp: 185.25, v: 400, oi: 77000 }));
+        }
+      });
+    });
+
+    const tick = await waitFor<Omit<OptionTick, "sequence">>((resolve) => {
+      const feed = adapter.createMarketFeed(
+        {
+          ...SAMPLE_SESSION,
+          broker: "kotak",
+          brokerAccountId: "kotak-acct-1",
+          brokerClientId: "19MXF",
+          accessToken: "trade-tok",
+        },
+        { wsUrl: url, reconnect: false, onTick: (t) => resolve(t) },
+      );
+      void (async () => {
+        await feed.connect();
+        await feed.subscribeOptions([SAMPLE_TARGET]);
+        setTimeout(() => void adapter.disconnect({ ...SAMPLE_SESSION, broker: "kotak", brokerAccountId: "kotak-acct-1", brokerClientId: "19MXF", accessToken: "trade-tok" }), 50);
+      })();
+    });
+
+    expect(messages[0]).toEqual({
+      type: "cn",
+      Authorization: "trade-tok",
+      Sid: "trade-sid",
+      src: "WEB",
+    });
+    expect(messages[1]).toEqual({
+      type: "mws",
+      scrips: "nse_fo|123456",
+      channelnum: 1,
+    });
+    expect(tick).toMatchObject({ ltp: 185.25, volume: 400, oi: 77000, broker: "kotak" });
+
+    // Confirm direct constructor requires sid when not using combined format
+    expect(
+      () => new KotakMarketFeed({ ...SAMPLE_SESSION, broker: "kotak", accessToken: "no-sid" }),
+    ).toThrow("sid is required");
 
     await new Promise<void>((resolve) => wss.close(() => resolve()));
   });
